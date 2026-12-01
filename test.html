@@ -845,7 +845,7 @@ function aggregateCloudOrders(orders){
  }
  return {units,stores,bento,drinks,amount};
 }
-function cloudMealLabel(x){const d=x.detail||{};return String(d.name||x.key)+(d.sugar?'（'+[d.size,d.sugar,d.ice,...(d.toppings||[]).map(t=>t.name)].filter(Boolean).join('、')+'）':'')}
+function cloudMealLabel(x){const d=x.detail||{};return String(d.name||x.key)+(d.sugar?'（'+[d.size,d.sugar,d.ice,...(d.toppings||[]).map(t=>{const name=String(t.name||'').trim();return name?'加'+name:''})].filter(Boolean).join('、')+'）':'')}
 function cloudBagFingerprint(units){return JSON.stringify([...units].map(([u,m])=>[u,[...m].map(([k,x])=>[k,x.n]).sort((a,b)=>a[0].localeCompare(b[0]))]).sort((a,b)=>a[0].localeCompare(b[0])))}
 function makeCloudBagPlan(units,session,rid){
  const entries=[];let next=3;
