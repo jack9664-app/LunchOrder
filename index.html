@@ -110,7 +110,7 @@ $('backupDownload').onclick=async()=>{
    message.textContent='正在讀取資料…目前 '+documents.length+' 份文件';
    return snap.docs;
   };
-  await collect(['admins']);await collect(['sessions']);await collect(['orders']);
+  await collect(['admins']);await collect(['sessions']);await collect(['orders']);await collect(['unitNotes']);
   const storeDocs=await collect(['shops']);
   for(const shop of storeDocs)await collect(['shops',shop.id,'menuItems']);
   if(!isBackupAdmin())throw Error('管理者身分已變更，備份取消');
@@ -125,7 +125,7 @@ $('backupDownload').onclick=async()=>{
 };
 // V1.9: root-admin-only, read-only backup validation and live difference preview.
 let backupPreview=null,backupPreviewBusy=false,backupRestoreBusy=false,backupRestoreCandidates=[],backupBatchCandidates=[],backupOtherCandidates=[],backupMirrorPlan=null;
-const backupCollections=new Set(['admins','sessions','orders','shops']);
+const backupCollections=new Set(['admins','sessions','orders','shops','unitNotes']);
 function backupPlainObject(v){return v!==null&&typeof v==='object'&&!Array.isArray(v)}
 function backupValidValue(v,depth=0){
  if(depth>40)return false;
@@ -183,7 +183,7 @@ $('backupCompare').onclick=async()=>{
  try{
   const current=new Map();
   const collect=async path=>{const snap=await getDocs(collection(db,...path));for(const d of snap.docs)current.set([...path,d.id].join('/'),backupEncode(d.data()));return snap.docs};
-  await collect(['admins']);await collect(['sessions']);await collect(['orders']);
+  await collect(['admins']);await collect(['sessions']);await collect(['orders']);await collect(['unitNotes']);
   const shopDocs=await collect(['shops']);
   for(const shop of shopDocs)await collect(['shops',shop.id,'menuItems']);
   // Also inspect backed-up shop subcollections even if the parent shop was deleted.
@@ -382,7 +382,7 @@ $('backupMirrorAcknowledge').onchange=()=>{$('backupMirrorRestore').disabled=!$(
 async function backupMirrorCollect(){
  const map=new Map();
  const collect=async parts=>{const snap=await getDocs(collection(db,...parts));for(const d of snap.docs)map.set([...parts,d.id].join('/'),backupEncode(d.data()));return snap.docs};
- await collect(['admins']);await collect(['sessions']);await collect(['orders']);
+ await collect(['admins']);await collect(['sessions']);await collect(['orders']);await collect(['unitNotes']);
  const shopsNow=await collect(['shops']);
  const ids=new Set([...shopsNow.map(d=>d.id),...(backupPreview?.documents||[]).filter(x=>x.path.startsWith('shops/')).map(x=>x.path.split('/')[1])]);
  for(const id of ids)await collect(['shops',id,'menuItems']);
@@ -946,6 +946,8 @@ async function cleanupExpiredRounds(session,orders){
  try{
   const ids=new Set(expired.map(r=>r.id));
   const doomed=orders.filter(o=>ids.has(o.roundId));
+  const notes=(await getDocs(collection(db,'unitNotes'))).docs.filter(d=>ids.has(d.data().roundId));
+  for(let i=0;i<notes.length;i+=400){const batch=writeBatch(db);notes.slice(i,i+400).forEach(d=>batch.delete(d.ref));await batch.commit()}
   for(let i=0;i<doomed.length;i+=400){const batch=writeBatch(db);doomed.slice(i,i+400).forEach(o=>batch.delete(doc(db,'orders',o.id)));await batch.commit()}
   // Verify only the expired rounds rather than reading every order a second time.
   // Keep expiry markers if any check fails so the next admin visit can retry safely.
@@ -1132,7 +1134,7 @@ async function renderCloudAdminOrders(){
   $('cloudGenerateNotice').onclick=()=>{$('cloudNoticeText').value=noticeText;$('cloudCopyNotice').disabled=false};
   $('cloudCopyNotice').onclick=async()=>{try{await navigator.clipboard.writeText($('cloudNoticeText').value);alert('已複製結算訊息')}catch(e){$('cloudNoticeText').select();alert('無法自動複製，請手動複製選取文字')}};
   $('cloudStartRound').onclick=async()=>{if(!confirm('確定結束目前輪次並開始新一輪？舊訂單會保留，新一輪預設關閉訂餐。'))return;try{await updateDoc(doc(db,'sessions','current'),{roundId:'round_'+Date.now().toString(36),orderingOpen:false,finalized:false,bagPlan:null,drinkBagging:false,roundHistory:[...(Array.isArray(session.roundHistory)?session.roundHistory:[]).filter(r=>r.id!==rid),{id:rid,endedAt:Date.now()}]});await renderCloudAdminOrders();alert('新一輪已建立。請設定新的截止時間並手動開放訂餐。')}catch(e){err(e)}};
-  $('cloudClearHistory').onclick=async()=>{if(!past.length)return alert('沒有歷史訂單');if(prompt('要永久刪除 '+past.length+' 筆歷史訂單，請輸入「刪除歷史」')!=='刪除歷史')return;try{for(let i=0;i<past.length;i+=400){const batch=writeBatch(db);past.slice(i,i+400).forEach(x=>batch.delete(doc(db,'orders',x.id)));await batch.commit()}await updateDoc(doc(db,'sessions','current'),{roundHistory:[]});await renderCloudAdminOrders();alert('歷史訂單已刪除')}catch(e){err(e)}};
+  $('cloudClearHistory').onclick=async()=>{if(!past.length)return alert('沒有歷史訂單');if(prompt('要永久刪除 '+past.length+' 筆歷史訂單，請輸入「刪除歷史」')!=='刪除歷史')return;try{for(let i=0;i<past.length;i+=400){const batch=writeBatch(db);past.slice(i,i+400).forEach(x=>batch.delete(doc(db,'orders',x.id)));await batch.commit()}const oldNotes=noteSnap.docs.filter(d=>d.data().roundId!==rid);for(let i=0;i<oldNotes.length;i+=400){const batch=writeBatch(db);oldNotes.slice(i,i+400).forEach(d=>batch.delete(d.ref));await batch.commit()}await updateDoc(doc(db,'sessions','current'),{roundHistory:[]});await renderCloudAdminOrders();alert('歷史訂單已刪除')}catch(e){err(e)}};
  }catch(e){err(e)}
 }
 
