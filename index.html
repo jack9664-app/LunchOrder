@@ -614,6 +614,7 @@ async function cloudSubmit(){
  }
  // The Firestore security rules perform the authoritative server-time deadline check.
  const ref=doc(collection(db,'orders'));tx.set(ref,{ownerUid:auth.currentUser.uid,roundId:sid,unit,note:cloudNote.trim(),kind:'新增',status:'active',items,remaining:{...items},details,cancellations:[],ts:serverTimestamp()});
+ if(cloudNote.trim())tx.set(unitNoteRef(sid,unit),{roundId:sid,unit,note:cloudNote.trim(),updatedAt:serverTimestamp()});
  });rememberCloudUnit();cloudCart={};cloudReview=false;alert('訂單已送出，已加入下方本單位訂單。');try{await loadCloudUser()}catch(refreshError){cuError(refreshError);alert('訂單已成功儲存，但畫面重新整理失敗，請稍後重新整理網頁確認。')} }
  catch(e){cuError(e);alert('送出失敗：'+(e.code||e.message))}finally{cloudSubmitBusy=false;if(b.isConnected)b.disabled=false}
 }
@@ -641,21 +642,19 @@ async function loadMyOrders(){
   area.innerHTML=`<div class="card"><div class="row between"><h2>本單位訂單｜${esc(unit)}</h2><button id="cloudLookupAgain" class="ghost small">重新查詢</button></div><p class="notice">以下為已送出的訂單。截止時間前可以直接按 ＋／－ 修改數量，變更會立即儲存；需要新餐點請從下方菜單選擇並確認加訂。</p><p><b>目前合計 NT$ ${total}</b></p>${rows.map(r=>`<div class="dish"><div><b>${esc(r.detail.name||r.key)}</b>${r.detail.sugar?'（'+(r.detail.size?esc(r.detail.size)+'、':'')+esc(r.detail.sugar)+'、'+esc(r.detail.ice)+'）':''}<div class="muted">單價 NT$ ${Number(r.detail.price||0)}・小計 NT$ ${r.count*Number(r.detail.price||0)}</div></div><div class="qty"><button data-adjust="-1" data-key="${esc(r.key)}" ${cloudOpen()?'':'disabled'}>－</button><strong>${r.count}</strong><button data-adjust="1" data-key="${esc(r.key)}" ${cloudOpen()?'':'disabled'}>＋</button></div></div>`).join('')||'<div class="empty">這個單位目前沒有有效餐點</div>'}<p class="muted">原始新增訂單 ${cloudOwn.length} 筆；取消紀錄 ${audit} 筆。已取消的餐點不計入金額。</p></div>`;
   area.insertAdjacentHTML('beforeend','<div class="card"><h2>本單位訂餐明細</h2><textarea id="ownDetailText" readonly rows="10" style="width:100%"></textarea><div class="row"><button id="ownGenerateDetail" class="ghost">產生明細訊息</button><button id="ownCopyDetail" class="ghost">複製明細</button></div></div>');
   const valid=()=>request===myOrderRequest&&unit===cloudUnit.trim();
-  const activeOrders=cloudOwn.filter(o=>Object.values(o.remaining||{}).some(n=>Number(n)>0));
-  area.insertAdjacentHTML('beforeend',`<div class="card"><h2>已送出訂單備註</h2>${activeOrders.map((o,i)=>`<div class="field"><label>第 ${i+1} 筆</label><textarea data-note-id="${esc(o.id)}" maxlength="300" rows="2" ${cloudOpen()&&auth.currentUser?.isAnonymous?'':'disabled'}>${esc(o.note||'')}</textarea><button data-save-note="${esc(o.id)}" ${cloudOpen()&&auth.currentUser?.isAnonymous?'':'disabled'}>儲存備註</button></div>`).join('')||'<p class="muted">沒有有效訂單</p>'}</div>`);
-  area.querySelectorAll('[data-save-note]').forEach(b=>b.onclick=async()=>{
-   if(!valid()||!cloudOpen())return alert('訂餐已截止或單位已變更');
-   const id=b.dataset.saveNote,field=[...area.querySelectorAll('[data-note-id]')].find(x=>x.dataset.noteId===id),note=field.value.trim(),rid=cloudSession.id,uid=auth.currentUser?.uid;
+  const noteSnap=await getDocs(query(collection(db,'unitNotes'),where('roundId','==',cloudSession.id),where('unit','==',unit)));
+  if(!valid())return;
+  const savedNote=noteSnap.docs.map(d=>d.data()).sort((a,b)=>(b.updatedAt?.toMillis?.()||0)-(a.updatedAt?.toMillis?.()||0))[0];
+  let unitNote=savedNote?String(savedNote.note||''):legacyUnitNote(cloudOwn);
+  area.insertAdjacentHTML('beforeend',`<div class="card"><h2>訂單備註</h2><textarea id="unitNoteEdit" maxlength="300" rows="3" ${cloudOpen()&&rows.length?'':'disabled'}>${esc(unitNote)}</textarea><button id="unitNoteSave" ${cloudOpen()&&rows.length?'':'disabled'}>確認送出備註</button></div>`);
+  $('unitNoteSave').onclick=async()=>{
+   if(!valid()||!cloudOpen()||!auth.currentUser?.isAnonymous)return alert('訂餐已截止或身分已變更');
+   const b=$('unitNoteSave'),note=$('unitNoteEdit').value.trim(),rid=cloudSession.id;
    b.disabled=true;
-   try{await runTransaction(db,async tx=>{
-    const state=(await tx.get(doc(db,'sessions','current'))).data();
-    const ref=doc(db,'orders',id),o=(await tx.get(ref)).data();
-    if(!state||state.orderingOpen!==true||state.finalized===true||(state.roundId||'round_initial')!==rid||!(state.sharedDeadline?.toMillis?.()>Date.now()))throw Error('訂餐已截止');
-    if(!auth.currentUser?.isAnonymous||auth.currentUser.uid!==uid||!o||o.unit!==unit||o.roundId!==rid||o.status!=='active'||o.kind!=='新增'||!Object.values(o.remaining||{}).some(n=>Number(n)>0))throw Error('訂單已變更或無修改權限');
-    tx.update(ref,{note,updatedAt:serverTimestamp()});
-   });cuMessage('備註已儲存');if(valid())await loadMyOrders();
-   }catch(e){alert('備註儲存失敗：'+(e.code||e.message));b.disabled=false}
-  });
+   try{await setDoc(unitNoteRef(rid,unit),{roundId:rid,unit,note,updatedAt:serverTimestamp()});cuMessage('備註已儲存');if(valid())await loadMyOrders();}
+   catch(e){alert('備註儲存失敗：'+(e.code||e.message));b.disabled=false}
+  };
+  applyUnitNotes(cloudOwn,[{roundId:cloudSession.id,unit,note:unitNote}]);
   const generate=()=>{if(!valid())return;const lines=['【'+unit+' 訂餐明細】'];for(const [label,drink] of [['便當',false],['飲料',true]]){const items=rows.filter(r=>(r.detail.type==='drink')===drink);if(!items.length)continue;lines.push('', '【'+label+'】',...items.map(r=>cloudMealLabel(r)+' × '+r.count+'  NT$ '+r.count*Number(r.detail.price||0)) ,label+'小計 NT$ '+items.reduce((n,r)=>n+r.count*Number(r.detail.price||0),0));}lines.push('','合計 NT$ '+total,orderNotesText(cloudOwn));$('ownDetailText').value=lines.join('\n');};
   $('ownGenerateDetail').disabled=!rows.length;$('ownCopyDetail').disabled=!rows.length;
   $('ownGenerateDetail').onclick=generate;
@@ -838,6 +837,13 @@ $('menuItems').onclick=async e=>{
 $('addItem').onsubmit=async e=>{e.preventDefault();if(!selectedShop)return;try{const name=$('itemName').value.trim(),price=intVal('itemPrice');if(!name||price<0)return alert('請填寫正確名稱與價格');const isDrink=shops.find(x=>x.id===selectedShop)?.type==='drink';const m=$('itemPriceM').value.trim(),l=$('itemPriceL').value.trim();const priceM=isDrink&&m!==''?Number(m):price,priceL=isDrink&&l!==''?Number(l):price;if(!Number.isSafeInteger(priceM)||priceM<0||!Number.isSafeInteger(priceL)||priceL<0)return alert('杯型售價須為非負整數');const existing=$('menuItems')._items||[];const nextSort=existing.reduce((max,i)=>Math.max(max,Number(i.sortOrder)||0),0)+1;await addDoc(collection(db,'shops',selectedShop,'menuItems'),{name,price,priceM,priceL,active:true,sortOrder:nextSort});$('addItem').reset();await loadMenu(selectedShop);status('餐點新增成功（已寫入 Firestore）。')}catch(ex){err(ex)}};
 
 // v15: shared aggregation for unit totals, store totals, bags and settlement.
+function unitNoteRef(rid,unit){return doc(db,'unitNotes',encodeURIComponent(JSON.stringify([rid,unit])))}
+function legacyUnitNote(orders){return [...new Set(orders.filter(o=>Object.values(o.remaining||{}).some(n=>Number(n)>0)).map(o=>String(o.note||'').trim()).filter(Boolean))].join('；').slice(0,300)}
+function applyUnitNotes(orders,notes){
+ const groups=new Map();for(const o of orders){const k=JSON.stringify([o.roundId,o.unit]);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(o)}
+ const map=new Map();for(const n of notes.sort((a,b)=>(a.updatedAt?.toMillis?.()||0)-(b.updatedAt?.toMillis?.()||0)))map.set(JSON.stringify([n.roundId,n.unit]),n);
+ for(const [k,group] of groups){const n=map.get(k),note=n?String(n.note||''):legacyUnitNote(group);for(const o of group)o.note='';const active=group.find(o=>Object.values(o.remaining||{}).some(v=>Number(v)>0));if(active)active.note=note}
+}
 function orderNoteRows(orders,unit){
  return orders.filter(o=>(unit===undefined||String(o.unit||'').trim()===unit)&&String(o.note||'').trim()&&Object.values(o.remaining||{}).some(n=>Number(n)>0)).map(o=>({unit:String(o.unit||'').trim(),note:String(o.note).trim(),items:Object.entries(o.remaining||{}).filter(([,n])=>Number(n)>0).map(([k,n])=>cloudMealLabel({key:k,detail:o.details?.[k]||{}})+' × '+n).join('、')}));
 }
@@ -981,10 +987,11 @@ function historyPanel(past,session){
 async function renderCloudAdminOrders(){
  if(!cloudAdminAuthorized)return;
  try{
-  const [sessionSnap,orderSnap,shopSnap]=await Promise.all([getDoc(doc(db,'sessions','current')),getDocs(collection(db,'orders')),getDocs(collection(db,'shops'))]);
+  const [sessionSnap,orderSnap,shopSnap,noteSnap]=await Promise.all([getDoc(doc(db,'sessions','current')),getDocs(collection(db,'orders')),getDocs(collection(db,'shops')),getDocs(collection(db,'unitNotes'))]);
   const session=sessionSnap.data()||{},rid=session.roundId||'round_initial';
   const all=orderSnap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.kind==='新增');
    try{if(await cleanupExpiredRounds(session,all)){await renderCloudAdminOrders();return}}catch(cleanError){console.error('歷史清理失敗，保留紀錄以便下次重試',cleanError);status('歷史訂單自動清理未完成，資料已保留，下次進入後台會再嘗試。',true)}
+  applyUnitNotes(all,noteSnap.docs.map(d=>d.data()));
   const now=all.filter(x=>x.roundId===rid),past=all.filter(x=>x.roundId!==rid);
   const {units,stores,bento,drinks,amount}=aggregateCloudOrders(now);
   const shopNames=new Map(shopSnap.docs.map(d=>[d.id,d.data().name||d.id]));
