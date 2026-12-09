@@ -642,7 +642,7 @@ async function loadMyOrders(){
   area.insertAdjacentHTML('beforeend','<div class="card"><h2>本單位訂餐明細</h2><textarea id="ownDetailText" readonly rows="10" style="width:100%"></textarea><div class="row"><button id="ownGenerateDetail" class="ghost">產生明細訊息</button><button id="ownCopyDetail" class="ghost">複製明細</button></div></div>');
   const valid=()=>request===myOrderRequest&&unit===cloudUnit.trim();
   const activeOrders=cloudOwn.filter(o=>Object.values(o.remaining||{}).some(n=>Number(n)>0));
-  area.insertAdjacentHTML('beforeend',`<div class="card"><h2>已送出訂單備註</h2>${activeOrders.map((o,i)=>`<div class="field"><label>第 ${i+1} 筆｜${esc(Object.entries(o.remaining||{}).filter(([,n])=>n>0).map(([k,n])=>(o.details?.[k]?.name||k)+' × '+n).join('、'))}</label><textarea data-note-id="${esc(o.id)}" maxlength="300" rows="2" ${cloudOpen()&&o.ownerUid===auth.currentUser?.uid?'':'disabled'}>${esc(o.note||'')}</textarea><button data-save-note="${esc(o.id)}" ${cloudOpen()&&o.ownerUid===auth.currentUser?.uid?'':'disabled'}>儲存備註</button></div>`).join('')||'<p class="muted">沒有有效訂單</p>'}</div>`);
+  area.insertAdjacentHTML('beforeend',`<div class="card"><h2>已送出訂單備註</h2>${activeOrders.map((o,i)=>`<div class="field"><label>第 ${i+1} 筆</label><textarea data-note-id="${esc(o.id)}" maxlength="300" rows="2" ${cloudOpen()&&o.ownerUid===auth.currentUser?.uid?'':'disabled'}>${esc(o.note||'')}</textarea><button data-save-note="${esc(o.id)}" ${cloudOpen()&&o.ownerUid===auth.currentUser?.uid?'':'disabled'}>儲存備註</button></div>`).join('')||'<p class="muted">沒有有效訂單</p>'}</div>`);
   area.querySelectorAll('[data-save-note]').forEach(b=>b.onclick=async()=>{
    if(!valid()||!cloudOpen())return alert('訂餐已截止或單位已變更');
    const id=b.dataset.saveNote,field=[...area.querySelectorAll('[data-note-id]')].find(x=>x.dataset.noteId===id),note=field.value.trim(),rid=cloudSession.id,uid=auth.currentUser?.uid;
@@ -841,8 +841,8 @@ $('addItem').onsubmit=async e=>{e.preventDefault();if(!selectedShop)return;try{c
 function orderNoteRows(orders,unit){
  return orders.filter(o=>(unit===undefined||String(o.unit||'').trim()===unit)&&String(o.note||'').trim()&&Object.values(o.remaining||{}).some(n=>Number(n)>0)).map(o=>({unit:String(o.unit||'').trim(),note:String(o.note).trim(),items:Object.entries(o.remaining||{}).filter(([,n])=>Number(n)>0).map(([k,n])=>cloudMealLabel({key:k,detail:o.details?.[k]||{}})+' × '+n).join('、')}));
 }
-function orderNotesHtml(orders,unit){return orderNoteRows(orders,unit).map(o=>`<div class="notice"><b>備註｜${esc(o.unit)}</b><div>${esc(o.items)}</div><div style="white-space:pre-wrap">${esc(o.note)}</div></div>`).join('')}
-function orderNotesText(orders){const rows=orderNoteRows(orders);return rows.length?'\n\n【訂單備註】\n'+rows.map(o=>o.unit+'｜'+o.items+'：'+o.note).join('\n'):''}
+function orderNotesHtml(orders,unit){return orderNoteRows(orders,unit).map(o=>`<div class="notice"><b>備註｜${esc(o.unit)}</b><div style="white-space:pre-wrap">${esc(o.note)}</div></div>`).join('')}
+function orderNotesText(orders){const rows=orderNoteRows(orders);return rows.length?'\n\n【訂單備註】\n'+rows.map(o=>o.unit+'：'+o.note).join('\n'):''}
 function aggregateCloudOrders(orders){
  const units=new Map(),stores=new Map();let bento=0,drinks=0,amount=0;
  for(const o of orders){
